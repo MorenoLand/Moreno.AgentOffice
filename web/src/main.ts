@@ -73,11 +73,15 @@ interface Focus {
 type XRTarget = { kind: "desk" | "worker-computer"; seatId: number } | { kind: "worker"; id: string } | { kind: "boss-computer" } | { kind: "exit" } | { kind: "elevator" } | { kind: "dog" } | { kind: "watercooler" } | { kind: "breakroom-switch" } | { kind: "light-row"; index: number } | { kind: "blind-control"; id: string } | { kind: "board" } | { kind: "coffee" } | { kind: "bin" } | { kind: "vehicle"; id: number } | { kind: "world-action"; action: "lights" | "breakroom" | "office" };
 
 document.addEventListener("contextmenu", (event) => event.preventDefault());
+const boot = (label: string) => console.info(`[boot] ${label} ${Math.round(performance.now())}ms`);
 
 async function start(user: User): Promise<void> {
   const readOnly = user.role === "guest";
+  boot("start");
   const models = await withDeadline(loadOfficeModels(), 15000, "office models");
+  boot("models loaded");
   const office = new Office(app, models);
+  boot("office built");
   const bossDesktopScreen = new TerminalScreen(100, 28);
   const bossTerminalScreens = new Map<string, TerminalScreen>();
   const bossShellTerminalIds = new Set<string>();
@@ -349,6 +353,7 @@ async function start(user: User): Promise<void> {
     }, (message) => hud.toast(message));
     await withDeadline(resumes.restoreAll(), 30000, "saved workers").catch((problem) => hud.toast(problem instanceof Error ? problem.message : String(problem)));
   }
+  boot("workers restored");
   if (officeClosed) workers.setOfficeClosed(true);
   refreshRoster();
   if (!readOnly) {
@@ -1226,6 +1231,7 @@ async function start(user: User): Promise<void> {
       if (phone) hud.addContextHint("↑", phone.isOpen ? "close phone" : "open phone");
     }
   };
+  boot("loop start");
   office.renderer.setAnimationLoop(frame);
 }
 
