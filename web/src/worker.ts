@@ -178,11 +178,26 @@ export class Worker {
 
   private returnToSeat(): void {
     if (this.breakPhase === "returning" || this.breakPhase === "seated") return;
-    const seatPoint = this.deskApproach();
-    this.route = seatPoint ? this.routeToPoint(seatPoint, this.seat.chair.position.y) : [];
+    const seatPoint = this.deskApproach(), route = seatPoint ? this.routeToPoint(seatPoint, this.seat.chair.position.y) : [];
+    this.figure.root.visible = true;
+    if (!route.length) return this.seatAfterReturn();
+    this.route = route;
     this.routeIndex = 0;
     this.breakPhase = "returning";
-    this.figure.root.visible = true;
+  }
+
+  private seatAfterReturn(): void {
+    this.route = [];
+    this.routeIndex = 0;
+    this.breakPhase = "seated";
+    this.sitAtDesk();
+    this.figure.head.rotation.x = 0;
+    if (this.arrivalState !== null) {
+      this.seat.lidTarget = LID_OPEN;
+      const state = this.arrivalState;
+      this.arrivalState = null;
+      this.setState(state);
+    }
   }
 
   private sitAtDesk(): void {
@@ -255,7 +270,7 @@ export class Worker {
 
   private walk(dt: number): void {
     const target = this.route[this.routeIndex];
-    if (!target) { if (this.breakPhase === "returning" && this.time >= this.routeRepathAt) { this.routeRepathAt = this.time + 1; const point = this.deskApproach(); if (point) { this.route = this.routeToPoint(point, this.seat.chair.position.y); this.routeIndex = 0; } } return; }
+    if (!target) { if (this.breakPhase === "returning" && this.time >= this.routeRepathAt) { this.routeRepathAt = this.time + 1; const point = this.deskApproach(), route = point ? this.routeToPoint(point, this.seat.chair.position.y) : []; if (route.length) { this.route = route; this.routeIndex = 0; } else this.seatAfterReturn(); } return; }
     const root = this.figure.root;
     const dx = target.x - root.position.x;
     const dz = target.z - root.position.z;
@@ -282,18 +297,7 @@ export class Worker {
       if (this.activity === "cooler") this.office.useWatercooler();
       if (this.activity === "breakroom") root.position.y = this.breakSeatY;
       root.rotation.y = this.breakSeatYaw;
-    } else {
-      this.breakPhase = "seated";
-      this.sitAtDesk();
-      this.figure.head.rotation.x = 0;
-      setSitting(this.figure, 1, this.time);
-      if (this.arrivalState !== null) {
-        this.seat.lidTarget = LID_OPEN;
-        const state = this.arrivalState;
-        this.arrivalState = null;
-        this.setState(state);
-      }
-    }
+    } else this.seatAfterReturn();
   }
 
   private walkOut(dt: number): void {
