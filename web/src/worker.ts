@@ -280,8 +280,8 @@ export class Worker {
     if (distance > 0.001) root.rotation.y = Math.atan2(dx, dz);
     const nextY = this.office.walkSurfaceAt(nextX, nextZ, root.position.y);
     if (nextY - root.position.y > 0.27 || !this.office.canAgentMove(root.position.x, root.position.z, nextX, nextZ, Math.max(root.position.y, nextY), target.x, target.z)) {
-      if (this.time >= this.routeRepathAt) { this.routeRepathAt = this.time + 1; const detour = this.office.findAgentRoute(root.position.x, root.position.z, target.x, target.z, root.position.y > 2.8 ? 3 : root.position.y < 0.8 ? 0 : root.position.y); if (detour.length) this.route.splice(this.routeIndex, 1, ...detour); }
-      if (Math.hypot(root.position.x - this.seat.x, root.position.z - this.seat.z) < 0.14) this.sitAtDesk(); else setWalking(this.figure, this.time, false, this.time);
+      if (this.time >= this.routeRepathAt) { this.routeRepathAt = this.time + 1; const detour = this.office.findAgentRoute(root.position.x, root.position.z, target.x, target.z, root.position.y > 2.8 ? 3 : root.position.y < 0.8 ? 0 : root.position.y); if (detour.length) this.route.splice(this.routeIndex, 1, ...detour); else return this.breakPhase === "outbound" ? this.returnToSeat() : this.seatAfterReturn(); }
+      if (this.breakPhase === "returning" && Math.hypot(root.position.x - this.seat.x, root.position.z - this.seat.z) < 0.14) this.sitAtDesk(); else setWalking(this.figure, this.time, false, this.time);
       return;
     }
     root.position.x = nextX;
