@@ -3,7 +3,7 @@ import type { Office } from "./office";
 import type { DesktopPreview } from "./terminal_screen";
 
 export type YouTubeTarget = "auto" | "laptop" | "tv";
-export interface YouTubePlayback { videoId: string; title: string; target: YouTubeTarget; state: number; ready: boolean; error: string; autoplayBlocked: boolean }
+export interface YouTubePlayback { videoId: string; title: string; target: YouTubeTarget; state: number; ready: boolean; error: string; autoplayBlocked: boolean; currentTime: number; duration: number }
 export function youtubeVideoId(value: string): string { const text = value.trim(); if (/^[a-zA-Z0-9_-]{11}$/.test(text)) return text; try { const url = new URL(text); if (url.hostname === "youtu.be") return url.pathname.slice(1).split("/")[0].match(/^[a-zA-Z0-9_-]{11}$/)?.[0] ?? ""; if (!/(^|\.)youtube\.com$/.test(url.hostname)) return ""; return (url.searchParams.get("v") ?? url.pathname.match(/^\/(?:embed|shorts|live)\/([^/]+)/)?.[1] ?? "").match(/^[a-zA-Z0-9_-]{11}$/)?.[0] ?? ""; } catch { return ""; } }
 export function subtractVideoOcclusion(rect: NonNullable<DesktopPreview["videoRect"]>, occluders: readonly NonNullable<DesktopPreview["videoRect"]>[]) {
   let regions = rect.width > 0 && rect.height > 0 ? [rect] : [];
@@ -36,7 +36,7 @@ export class YouTubeProjection {
   private readonly cameraPosition = new THREE.Vector3();
   private readonly toCamera = new THREE.Vector3();
   private readonly listeners = new Set<(playback: Readonly<YouTubePlayback>) => void>();
-  private playbackState: YouTubePlayback = { videoId: "", title: "", target: "auto", state: -1, ready: false, error: "", autoplayBlocked: false };
+  private playbackState: YouTubePlayback = { videoId: "", title: "", target: "auto", state: -1, ready: false, error: "", autoplayBlocked: false, currentTime: 0, duration: 0 };
   private readyTimer = 0;
   private slot?: HTMLElement;
   private source: "phone" | "pc" = "pc";
@@ -62,7 +62,7 @@ export class YouTubeProjection {
         if (message?.event === "onReady") { this.playbackState.ready = true; window.clearTimeout(this.readyTimer); this.emit(); }
         if (message?.event === "onStateChange" && Number.isInteger(message.info)) { this.playbackState.state = message.info; this.playbackState.ready = true; this.playbackState.error = ""; this.playbackState.autoplayBlocked = false; window.clearTimeout(this.readyTimer); this.emit(); }
         if (message?.event === "onAutoplayBlocked") { this.playbackState.autoplayBlocked = true; this.emit(); }
-        if (message?.event === "infoDelivery") { const info = message.info; if (typeof info?.videoData?.title === "string") this.playbackState.title = info.videoData.title; if (Number.isInteger(info?.playerState)) this.playbackState.state = info.playerState; if (info?.videoData || Number.isInteger(info?.playerState)) { this.playbackState.ready = true; window.clearTimeout(this.readyTimer); this.emit(); } }
+        if (message?.event === "infoDelivery") { const info = message.info; if (typeof info?.videoData?.title === "string") this.playbackState.title = info.videoData.title; if (Number.isInteger(info?.playerState)) this.playbackState.state = info.playerState; if (typeof info?.currentTime === "number") this.playbackState.currentTime = info.currentTime; if (typeof info?.duration === "number") this.playbackState.duration = info.duration; if (info?.videoData || Number.isInteger(info?.playerState)) { this.playbackState.ready = true; window.clearTimeout(this.readyTimer); this.emit(); } }
         if (message?.event === "onError" && Number.isInteger(message.info)) { const code = Number(message.info); this.playbackState.error = code === 2 ? "The video link is invalid." : code === 5 ? "YouTube could not start this video." : code === 100 ? "This video is private or unavailable." : code === 101 || code === 150 ? "The owner does not allow embedded playback." : code === 153 ? "YouTube did not receive the required page referrer." : `YouTube player error ${code}.`; window.clearTimeout(this.readyTimer); this.slot?.dispatchEvent(new CustomEvent("youtube-player-error", { detail: code })); this.emit(); }
       } catch {}
     });
@@ -89,7 +89,7 @@ export class YouTubeProjection {
     this.target = "auto";
     this.active = true;
     if (slot.closest("#boss-computer") && this.laptopScreen === this.office.bossLaptop.screen) this.office.setBossLaptopOpen(true);
-    this.playbackState = { videoId, title: sameVideo ? this.playbackState.title : "", target: "auto", state: sameVideo ? this.playbackState.state : -1, ready: sameVideo && this.playbackState.ready, error: "", autoplayBlocked: false };
+    this.playbackState = { videoId, title: sameVideo ? this.playbackState.title : "", target: "auto", state: sameVideo ? this.playbackState.state : -1, ready: sameVideo && this.playbackState.ready, error: "", autoplayBlocked: false, currentTime: 0, duration: 0 };
     if (!sameVideo) { this.frame.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&playsinline=1&controls=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`; window.clearTimeout(this.readyTimer); this.readyTimer = window.setTimeout(() => { if (this.active && !this.playbackState.ready) { this.playbackState.error = "YouTube did not respond. Check the player or try the link again."; this.emit(); } }, 20000); }
     this.setTVPlayback(false); this.emit();
     this.update();
@@ -105,6 +105,7 @@ export class YouTubeProjection {
   private command(func: string, args: unknown[] = []): void { this.frame.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "https://www.youtube.com"); }
   pause(): void { this.command("pauseVideo"); }
   resume(): void { this.command("playVideo"); }
+  seek(seconds: number): void { this.command("seekTo", [seconds, true]); this.playbackState.currentTime = seconds; this.emit(); }
   setTarget(target: YouTubeTarget): void { this.target = target; this.playbackState.target = target; this.setTVPlayback(this.active && target === "tv"); this.emit(); this.update(); }
   private setTVPlayback(casting: boolean): void { this.setScreenTarget(casting ? this.office.tvScreen : undefined); }
   private setScreenTarget(screen?: THREE.Mesh): void { this.laptopCutout.visible = false; if (screen === this.activeScreen) return; if (this.activeScreen) { const material = this.screenMaterials.get(this.activeScreen); if (material) this.activeScreen.material = material; } this.activeScreen = screen; if (screen) { if (!this.screenMaterials.has(screen)) this.screenMaterials.set(screen, screen.material); screen.material = this.holeMaterial; } }
@@ -115,7 +116,7 @@ export class YouTubeProjection {
     this.slot = undefined;
     this.frame.src = "about:blank";
     this.overlay.style.display = "none";
-    this.playbackState = { videoId: "", title: "", target: "auto", state: -1, ready: false, error: "", autoplayBlocked: false }; this.setTVPlayback(false); this.emit();
+    this.playbackState = { videoId: "", title: "", target: "auto", state: -1, ready: false, error: "", autoplayBlocked: false, currentTime: 0, duration: 0 }; this.setTVPlayback(false); this.emit();
   }
 
   update(): void {

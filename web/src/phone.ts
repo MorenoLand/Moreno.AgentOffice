@@ -16,6 +16,9 @@ export class OfficePhone {
   private youtubePlaceholder?: HTMLElement;
   private youtubeCast?: HTMLButtonElement;
   private youtubeTitle?: HTMLElement;
+  private youtubeScrubber?: HTMLInputElement;
+  private youtubeScrubbing = false;
+  private youtubeTime?: HTMLElement;
   private audio = document.createElement("audio");
   private musicTracks: { name: string; url: string }[] = [];
   private musicURLs: string[] = [];
@@ -78,7 +81,7 @@ export class OfficePhone {
   private shell(title: string, back?: () => void): HTMLElement {
     document.body.classList.remove("settings-open");
     this.screen.replaceChildren();
-    this.youtubeSlot = this.youtubeStatus = this.youtubePlaceholder = this.youtubeTitle = undefined; this.youtubeCast = undefined;
+    this.youtubeSlot = this.youtubeStatus = this.youtubePlaceholder = this.youtubeTitle = this.youtubeScrubber = this.youtubeTime = undefined; this.youtubeCast = undefined; this.youtubeScrubbing = false;
     const status = document.createElement("div");
     status.className = "phone-status";
     const time = document.createElement("span");
@@ -381,7 +384,7 @@ export class OfficePhone {
   private youtube(): void {
     const player = this.actions.youtube; if (!player) return;
     const page = this.shell("YouTube", () => this.home()), heading = page.querySelector<HTMLElement>(".phone-page-heading")!;
-    const cast = this.button("Cast", () => { const casting = player.playback.target !== "tv"; player.setTarget(casting ? "tv" : "auto"); if (casting) this.close(); });
+    const cast = this.button("Cast", () => player.setTarget(player.playback.target !== "tv" ? "tv" : "auto"));
     cast.style.cssText = "margin-left:auto;min-height:34px;padding:6px 10px;font-size:11px"; heading.appendChild(cast); this.youtubeCast = cast;
     const form = document.createElement("form"); form.style.cssText = "display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:6px;margin-bottom:12px";
     const input = document.createElement("input"); input.inputMode = "url"; input.className = "phone-edit-input"; input.placeholder = "Paste a YouTube link"; input.setAttribute("aria-label", "YouTube link"); input.value = player.playback.videoId ? `https://www.youtube.com/watch?v=${player.playback.videoId}` : "";
@@ -392,12 +395,25 @@ export class OfficePhone {
     const status = document.createElement("p"); status.className = "phone-helper-text"; status.setAttribute("role", "status"); this.youtubeStatus = status;
     const controls = document.createElement("div"); controls.style.cssText = "display:flex;flex-wrap:wrap;gap:7px"; controls.append(this.button("Play", () => player.resume()), this.button("Pause", () => player.pause()), this.button("Stop", () => player.stop()));
     form.addEventListener("submit", (event) => { event.preventDefault(); const id = youtubeVideoId(input.value); if (!id) { status.textContent = "Paste a valid YouTube video link."; return; } player.play(id, slot); });
-    page.append(form, slot, empty, title, controls, status); player.attach(slot); this.renderYouTube(player.playback);
+    const scrubber = document.createElement("input"); scrubber.type = "range"; scrubber.min = "0"; scrubber.step = "any"; scrubber.value = "0"; scrubber.hidden = true; scrubber.setAttribute("aria-label", "Video position"); scrubber.style.cssText = "width:100%;margin-top:12px;accent-color:#e62117"; this.youtubeScrubber = scrubber;
+    const time = document.createElement("p"); time.className = "phone-helper-text"; time.style.cssText = "margin:4px 0 0;font-variant-numeric:tabular-nums"; this.youtubeTime = time;
+    scrubber.addEventListener("pointerdown", () => { this.youtubeScrubbing = true; });
+    scrubber.addEventListener("pointerup", () => { this.youtubeScrubbing = false; });
+    scrubber.addEventListener("pointercancel", () => { this.youtubeScrubbing = false; });
+    scrubber.addEventListener("input", () => { time.textContent = `${this.clock(Number(scrubber.value))} / ${this.clock(Number(scrubber.max))}`; });
+    scrubber.addEventListener("change", () => { this.youtubeScrubbing = false; player.seek(Number(scrubber.value)); });
+    page.append(form, slot, empty, scrubber, time, title, controls, status); player.attach(slot); this.renderYouTube(player.playback);
+  }
+
+  private clock(seconds: number): string {
+    const total = Math.max(0, Math.floor(seconds || 0)), hours = Math.floor(total / 3600), minutes = Math.floor(total % 3600 / 60), secs = String(total % 60).padStart(2, "0");
+    return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
   }
 
   private renderYouTube(playback: Readonly<YouTubePlayback>): void {
     if (!this.youtubeSlot || !this.youtubeStatus || !this.youtubePlaceholder || !this.youtubeCast || !this.youtubeTitle) return;
     const casting = playback.target === "tv", active = !!playback.videoId;
+    if (this.youtubeScrubber && this.youtubeTime) { this.youtubeScrubber.hidden = !active; this.youtubeScrubber.max = String(playback.duration || 0); if (!this.youtubeScrubbing) { this.youtubeScrubber.value = String(playback.currentTime); this.youtubeTime.textContent = active ? `${this.clock(playback.currentTime)} / ${this.clock(playback.duration)}` : ""; } }
     this.youtubeSlot.hidden = !active || casting; this.youtubeCast.disabled = !active; this.youtubeCast.textContent = casting ? "Cast off" : "Cast"; this.youtubeCast.setAttribute("aria-pressed", String(casting));
     this.youtubePlaceholder.hidden = active && !casting; this.youtubePlaceholder.textContent = casting ? "TV selected. Cast off to return the video here." : "Paste a video link to watch on your phone.";
     this.youtubeTitle.textContent = playback.title || (active ? `Video · ${playback.videoId}` : "");
