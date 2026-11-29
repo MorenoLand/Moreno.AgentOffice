@@ -38,6 +38,7 @@ app.appendChild(gate);
 function fail(problem: unknown): void {
   const message = problem instanceof Error ? `${problem.message}\n${problem.stack ?? ""}` : String(problem);
   console.error("agent-office failed to start", problem);
+  document.getElementById("office-loading")?.remove();
   if (document.getElementById("crash")) return;
   const panel = document.createElement("pre");
   panel.id = "crash";
@@ -75,8 +76,31 @@ type XRTarget = { kind: "desk" | "worker-computer"; seatId: number } | { kind: "
 document.addEventListener("contextmenu", (event) => event.preventDefault());
 const boot = (label: string) => console.info(`[boot] ${label} ${Math.round(performance.now())}ms`);
 
+async function warmShaders(office: Office, onProgress: (done: number, total: number) => void): Promise<void> {
+  const probes = new Map<string, THREE.Object3D>();
+  office.scene.traverseVisible((object) => {
+    if (!(object instanceof THREE.Mesh || object instanceof THREE.Points || object instanceof THREE.Line || object instanceof THREE.Sprite)) return;
+    for (const material of [object.material].flat()) probes.set(`${material.uuid}|${object.type}|${object.receiveShadow}|${object instanceof THREE.InstancedMesh}`, object);
+  });
+  const queue = [...new Set(probes.values())];
+  let linked = 0, started = performance.now();
+  for (let index = 0; index < queue.length; index++) {
+    office.renderer.compile(queue[index].clone(false), office.camera, office.scene);
+    const programs = office.renderer.info.programs ?? [], fresh = linked < programs.length;
+    while (linked < programs.length) programs[linked++].getUniforms();
+    if (fresh || index === queue.length - 1 || performance.now() - started > 40) { onProgress(index + 1, queue.length); await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); started = performance.now(); }
+  }
+}
+
 async function start(user: User): Promise<void> {
   const readOnly = user.role === "guest";
+  const loading = document.createElement("div");
+  loading.id = "office-loading"; loading.style.cssText = "position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0b0f14;color:#e8eef5;font:600 15px system-ui,sans-serif";
+  const loadingLabel = document.createElement("div"); loadingLabel.textContent = "Loading office…";
+  const loadingTrack = document.createElement("div"); loadingTrack.style.cssText = "width:280px;height:6px;border-radius:3px;background:#22303d;overflow:hidden";
+  const loadingBar = document.createElement("div"); loadingBar.style.cssText = "width:0%;height:100%;background:#5b8cff;transition:width .15s linear"; loadingTrack.append(loadingBar);
+  loading.append(loadingLabel, loadingTrack);
+  document.body.appendChild(loading);
   boot("start");
   const models = await withDeadline(loadOfficeModels(), 15000, "office models");
   boot("models loaded");
@@ -1231,6 +1255,11 @@ async function start(user: User): Promise<void> {
       if (phone) hud.addContextHint("↑", phone.isOpen ? "close phone" : "open phone");
     }
   };
+  office.update(0, player.x, player.z);
+  await warmShaders(office, (done, total) => { loadingLabel.textContent = `Compiling shaders ${done} / ${total}`; loadingBar.style.width = `${Math.round(done / total * 100)}%`; });
+  loading.remove();
+  let lights = 0, shadows = 0; office.scene.traverse((object) => { if ((object as THREE.Light).isLight) lights++; if ((object as THREE.Light).isLight && (object as THREE.Light).castShadow) shadows++; });
+  boot(`shaders compiled (${office.renderer.info.programs?.length ?? 0} programs, ${lights} lights, ${shadows} shadow casters)`);
   boot("loop start");
   office.renderer.setAnimationLoop(frame);
 }
